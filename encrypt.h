@@ -5,6 +5,10 @@
 #include <cstdint>
 #include <type_traits>
 
+#if defined( _MSC_VER )
+#include <intrin.h>
+#endif
+
 namespace obf_impl {
 
 	inline constexpr auto mix( uint64_t x ) -> uint64_t
@@ -30,6 +34,76 @@ namespace obf_impl {
 	inline constexpr auto site_salt( unsigned site ) -> uint64_t
 	{
 		return mix( build_seed ^ ( static_cast<uint64_t>( site ) * 0x9E3779B97F4A7C15ull ) );
+	}
+
+	inline auto cpu_id( int ( &regs )[ 4 ], int leaf, int subleaf ) -> void
+	{
+#if defined( _MSC_VER )
+		__cpuidex( regs, leaf, subleaf );
+#else
+		__asm__ volatile( "cpuid"
+			: "=a"( regs[ 0 ] ), "=b"( regs[ 1 ] ), "=c"( regs[ 2 ] ), "=d"( regs[ 3 ] )
+			: "a"( leaf ), "c"( subleaf ) );
+#endif
+	}
+
+	inline auto read_tsc( ) -> uint64_t
+	{
+#if defined( _MSC_VER )
+		return __rdtsc( );
+#else
+		unsigned int lo = 0;
+		unsigned int hi = 0;
+		__asm__ volatile( "rdtsc" : "=a"( lo ), "=d"( hi ) );
+		return ( static_cast<uint64_t>( hi ) << 32 ) | lo;
+#endif
+	}
+
+	inline auto cpuid_ok( ) -> bool
+	{
+		int regs[ 4 ]{};
+		cpu_id( regs, 0, 0 );
+		if ( regs[ 0 ] < 1 )
+			return false;
+		cpu_id( regs, 1, 0 );
+		if ( ( regs[ 3 ] & ( 1 << 25 ) ) == 0 )
+			return false;
+		if ( ( regs[ 3 ] & ( 1 << 26 ) ) == 0 )
+			return false;
+		cpu_id( regs, static_cast<int>( 0x80000000u ), 0 );
+		if ( static_cast<unsigned int>( regs[ 0 ] ) < 0x80000001u )
+			return false;
+		cpu_id( regs, static_cast<int>( 0x80000004u ), 0 );
+		if ( ( regs[ 0 ] & 0x7F7F7F7F ) == 0 )
+			return false;
+		if ( ( regs[ 1 ] & 0x7F7F7F7F ) == 0 )
+			return false;
+		return true;
+	}
+
+	inline auto timing_ok( ) -> bool
+	{
+		volatile uint64_t state = 0x9E3779B97F4A7C15ull;
+		const uint64_t start = read_tsc( );
+		for ( int i = 0; i < 64; ++i ) {
+			state = mix( state ^ static_cast<uint64_t>( i ) );
+		}
+		const uint64_t end = read_tsc( );
+		const uint64_t delta = end - start;
+		if ( delta == 0 )
+			return false;
+		if ( delta > ( 1ull << 40 ) )
+			return false;
+		return state != 0;
+	}
+
+	inline auto environment_mask( ) -> uint8_t
+	{
+		if ( !cpuid_ok( ) )
+			return 0xA5u;
+		if ( !timing_ok( ) )
+			return 0x5Au;
+		return 0;
 	}
 
 	inline constexpr auto rol8( uint8_t value, uint8_t count ) -> uint8_t
@@ -173,11 +247,12 @@ namespace obf_impl {
 	template <size_t N>
 	inline auto decrypt_bytes( const store< N >& input, uint8_t ( &out )[ N ] ) -> void
 	{
+		const uint8_t mask = environment_mask( );
 		uint8_t prev = 0;
 		for ( size_t i = 0; i < N; ++i ) {
 			const volatile uint8_t current = input.bytes[ i ];
 			const uint8_t cipher = current;
-			out[ i ] = dec_byte( cipher, key_at( input.salt, i, prev ) );
+			out[ i ] = static_cast<uint8_t>( dec_byte( cipher, key_at( input.salt, i, prev ) ) ^ mask );
 			prev = cipher;
 		}
 	}
@@ -185,6 +260,7 @@ namespace obf_impl {
 	template <size_t N>
 	inline auto decrypt_byte_at( const store< N >& input, size_t position ) -> uint8_t
 	{
+		const uint8_t mask = environment_mask( );
 		uint8_t prev = 0;
 		uint8_t plain = 0;
 		for ( size_t i = 0; i <= position; ++i ) {
@@ -193,7 +269,7 @@ namespace obf_impl {
 			plain = dec_byte( cipher, key_at( input.salt, i, prev ) );
 			prev = cipher;
 		}
-		return plain;
+		return static_cast<uint8_t>( plain ^ mask );
 	}
 
 	inline constexpr auto encode_char( char32_t value, size_t width, uint8_t* out ) -> void

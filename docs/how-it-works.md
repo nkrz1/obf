@@ -130,9 +130,12 @@ Chaque module fait une seule chose.
 - C++20 est nécessaire (fonctions `constexpr` évoluées).
 - Le buffer d'une chaîne vit jusqu'à la fin de l'expression complète. Pour le garder, l'assigner à une variable : `auto s = obf( "texte" );`.
 
-## Pistes anti-émulation (plus tard)
+## Contrôles anti-émulateur
 
-- Ajouter une part de clé venant du runtime (`__rdtsc`, adresse d'une variable locale), impossible à connaître en statique.
-- Couper la fonction de déchiffrement en plusieurs fonctions et mélanger l'ordre des étapes.
-- Vérifier `cpuid` / `rdtsc` pour repérer un émulateur.
-- Rendre le déchiffrement dépendant d'un état global (compteur) pour que deux appels ne donnent pas le même résultat.
+Avant de déchiffrer, le code vérifie son environnement. Si le contrôle échoue, un masque est appliqué sur chaque octet déchiffré : le texte sort corrompu.
+
+- `cpuid_ok( )` : vérifie les feuilles CPUID de base (SSE, SSE2), la présence des feuilles étendues et une chaîne de marque non vide. Un émulateur simplifié comme Unicorn ne fournit pas toujours ces valeurs.
+- `timing_ok( )` : lit `rdtsc` avant et après une petite boucle de mélange. Si le delta est nul (compteur figé ou lecture simulée à 0) ou absurde, le contrôle échoue. Sous x64dbg, le CPU est réel, donc le delta est normal et le debug n'est pas cassé.
+- `environment_mask( )` : renvoie 0 si tout va bien, sinon une valeur non nulle (`0xA5` pour CPUID, `0x5A` pour le timing).
+
+Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout (chaînes, scalaires, binaires, `operator[]`).
