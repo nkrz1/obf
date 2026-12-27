@@ -143,6 +143,8 @@ Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout 
 ## Obfuscation du déchiffreur
 
 - `dec_byte_obf` : l'inverse du chiffrement est éclaté en machine à états `switch` avec état `volatile`, plusieurs états factices et des transitions qui passent par `opaque_true( )`. Le graphe de contrôle est découpé en nombreux blocs difficiles à suivre.
+- `sbox_inverse_obf` : les 4 tours du S-box inverse sont aussi une machine à états `opaque_true` avec états factices.
+- `decrypt_bytes` et `decrypt_byte_at` : les boucles de déchiffrement sont éclatées en machine à états (`index` et `prev` en `volatile`, états factices, branche de corruption jamais prise).
 - `opaque_true` / `opaque_zero` : prédicats opaques toujours vrais / nuls (produit de deux entiers consécutifs toujours pair) mais calculés sur une valeur `volatile` qui change à chaque appel, donc le compilateur et le décompilateur ne peuvent pas les simplifier.
 - `key_at_obf` : ajoute un bruit nul (`opaque_zero`) et une branche factice avant la dérivation de clé.
 - Les fonctions de déchiffrement restent `inline` : le code obfusqué se recopie dans chaque appelant au lieu de laisser une fonction propre et lisible.

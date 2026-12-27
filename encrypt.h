@@ -238,6 +238,55 @@ namespace obf_impl {
 		return static_cast<uint8_t>( value - add );
 	}
 
+	inline auto sbox_inverse_obf( uint8_t value, uint8_t sbox_key ) -> uint8_t
+	{
+		volatile uint8_t lo = static_cast<uint8_t>( value & 0x0Fu );
+		volatile uint8_t hi = static_cast<uint8_t>( value >> 4 );
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				hi ^= nibble_mix( lo, sbox_key, 3 );
+				state = opaque_true( ) ? 1u : 8u;
+				break;
+			case 1:
+				lo ^= nibble_mix( hi, sbox_key, 2 );
+				state = opaque_true( ) ? 2u : 9u;
+				break;
+			case 2:
+				hi ^= nibble_mix( lo, sbox_key, 1 );
+				state = opaque_true( ) ? 3u : 10u;
+				break;
+			case 3:
+				lo ^= nibble_mix( hi, sbox_key, 0 );
+				state = opaque_true( ) ? 4u : 0u;
+				break;
+			case 4:
+				return static_cast<uint8_t>( ( hi << 4 ) | lo );
+			case 8:
+				hi ^= 0x0Fu;
+				state = opaque_true( ) ? 5u : 1u;
+				break;
+			case 9:
+				lo ^= 0x0Fu;
+				state = opaque_true( ) ? 6u : 2u;
+				break;
+			case 10:
+				lo = static_cast<uint8_t>( lo + 1u );
+				state = opaque_true( ) ? 7u : 3u;
+				break;
+			case 5:
+			case 6:
+			case 7:
+				state = opaque_true( ) ? 0u : 4u;
+				break;
+			default:
+				state = opaque_true( ) ? 4u : 0u;
+				break;
+			}
+		}
+	}
+
 	inline auto dec_byte_obf( uint8_t value, const key& k ) -> uint8_t
 	{
 		volatile uint8_t current = value;
@@ -249,7 +298,7 @@ namespace obf_impl {
 				state = opaque_true( ) ? 1u : 8u;
 				break;
 			case 1:
-				current = sbox_inverse( current, k.sbox );
+				current = sbox_inverse_obf( current, k.sbox );
 				state = opaque_true( ) ? 2u : 9u;
 				break;
 			case 2:
@@ -314,12 +363,42 @@ namespace obf_impl {
 	inline auto decrypt_bytes( const store< N >& input, uint8_t ( &out )[ N ] ) -> void
 	{
 		const uint8_t mask = environment_mask( );
-		uint8_t prev = 0;
-		for ( size_t i = 0; i < N; ++i ) {
-			const volatile uint8_t current = input.bytes[ i ];
-			const uint8_t cipher = current;
-			out[ i ] = static_cast<uint8_t>( dec_byte_obf( cipher, key_at_obf( input.salt, i, prev ) ) ^ mask );
-			prev = cipher;
+		volatile size_t index = 0;
+		volatile uint8_t prev = 0;
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				state = opaque_true( ) ? 1u : 7u;
+				break;
+			case 1:
+				state = ( index >= N ) ? 5u : 2u;
+				break;
+			case 2: {
+				const volatile uint8_t current = input.bytes[ index ];
+				const uint8_t cipher = current;
+				out[ index ] = static_cast<uint8_t>( dec_byte_obf( cipher, key_at_obf( input.salt, index, prev ) ) ^ mask );
+				prev = cipher;
+				++index;
+				state = opaque_true( ) ? 1u : 6u;
+				break;
+			}
+			case 4:
+				state = opaque_true( ) ? 5u : 1u;
+				break;
+			case 5:
+				return;
+			case 6:
+				out[ index % N ] = static_cast<uint8_t>( out[ index % N ] ^ 0x5Au );
+				state = opaque_true( ) ? 4u : 1u;
+				break;
+			case 7:
+				state = opaque_true( ) ? 1u : 4u;
+				break;
+			default:
+				state = opaque_true( ) ? 0u : 5u;
+				break;
+			}
 		}
 	}
 
@@ -327,15 +406,48 @@ namespace obf_impl {
 	inline auto decrypt_byte_at( const store< N >& input, size_t position ) -> uint8_t
 	{
 		const uint8_t mask = environment_mask( );
-		uint8_t prev = 0;
-		uint8_t plain = 0;
-		for ( size_t i = 0; i <= position; ++i ) {
-			const volatile uint8_t current = input.bytes[ i ];
-			const uint8_t cipher = current;
-			plain = dec_byte_obf( cipher, key_at_obf( input.salt, i, prev ) );
-			prev = cipher;
+		volatile size_t index = 0;
+		volatile uint8_t prev = 0;
+		volatile uint8_t plain = 0;
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				state = opaque_true( ) ? 1u : 8u;
+				break;
+			case 1:
+				state = ( index > position ) ? 5u : 2u;
+				break;
+			case 2: {
+				const volatile uint8_t current = input.bytes[ index ];
+				const uint8_t cipher = current;
+				plain = dec_byte_obf( cipher, key_at_obf( input.salt, index, prev ) );
+				prev = cipher;
+				++index;
+				state = opaque_true( ) ? 1u : 6u;
+				break;
+			}
+			case 4:
+				state = opaque_true( ) ? 5u : 1u;
+				break;
+			case 5:
+				return static_cast<uint8_t>( plain ^ mask );
+			case 6:
+				plain = static_cast<uint8_t>( plain ^ 0x5Au );
+				state = opaque_true( ) ? 4u : 1u;
+				break;
+			case 7:
+				index = 0;
+				state = opaque_true( ) ? 1u : 4u;
+				break;
+			case 8:
+				state = opaque_true( ) ? 1u : 7u;
+				break;
+			default:
+				state = opaque_true( ) ? 0u : 5u;
+				break;
+			}
 		}
-		return static_cast<uint8_t>( plain ^ mask );
 	}
 
 	inline constexpr auto encode_char( char32_t value, size_t width, uint8_t* out ) -> void
