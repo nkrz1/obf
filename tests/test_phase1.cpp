@@ -49,6 +49,8 @@ inline auto check_full_string( ) -> bool
 	auto hello = obf( "hello world12345" );
 	if ( std::strcmp( hello.c_str( ), "hello world12345" ) != 0 )
 		return false;
+	if ( std::strcmp( hello.data( ), "hello world12345" ) != 0 )
+		return false;
 	hello.wipe( );
 	if ( std::strcmp( hello.c_str( ), "hello world12345" ) != 0 )
 		return false;
@@ -63,13 +65,17 @@ inline auto check_char_by_char( ) -> bool
 		if ( letters[ i ] != expected[ i ] )
 			return false;
 	}
+	if ( letters[ 13 ] != '\0' )
+		return false;
+	if ( letters[ -1 ] != '\0' )
+		return false;
 	return true;
 }
 
 inline auto check_wide_string( ) -> bool
 {
-	auto wide = obf( L"wide text" );
-	return std::wcscmp( wide.c_str( ), L"wide text" ) == 0;
+	auto wide = obf( L"wide \u00e9 text" );
+	return std::wcscmp( wide.c_str( ), L"wide \u00e9 text" ) == 0;
 }
 
 inline auto check_utf8_string( ) -> bool

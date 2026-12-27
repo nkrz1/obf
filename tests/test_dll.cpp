@@ -6,9 +6,6 @@
 inline auto dll_check_text( ) -> bool
 {
 	auto text = obf( "dll encrypted string" );
-	if ( std::strcmp( text.c_str( ), "dll encrypted string" ) != 0 )
-		return false;
-	text.wipe( );
 	return std::strcmp( text.c_str( ), "dll encrypted string" ) == 0;
 }
 
