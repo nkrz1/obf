@@ -81,6 +81,11 @@ namespace obf_impl {
 		return true;
 	}
 
+#if defined( _MSC_VER )
+	__declspec( noinline )
+#elif defined( __GNUC__ )
+	__attribute__( ( noinline ) )
+#endif
 	inline auto timing_ok( ) -> bool
 	{
 		volatile uint64_t state = 0x9E3779B97F4A7C15ull;
