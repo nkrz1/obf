@@ -58,10 +58,14 @@ namespace obf_impl {
 	}
 
 	struct key {
-		uint8_t add;
-		uint8_t rot;
-		uint8_t xr;
-		uint8_t mul;
+		uint8_t add0;
+		uint8_t rot0;
+		uint8_t xr0;
+		uint8_t mul0;
+		uint8_t add1;
+		uint8_t rot1;
+		uint8_t xr1;
+		uint8_t mul1;
 		uint8_t sbox;
 	};
 
@@ -72,10 +76,14 @@ namespace obf_impl {
 			^ ( static_cast<uint64_t>( prev ) * 0xA0761D6478BD642Full ) );
 		return key{
 			static_cast<uint8_t>( h >> 56 ),
-			static_cast<uint8_t>( ( h >> 48 ) & 7u ),
-			static_cast<uint8_t>( h >> 40 ),
-			static_cast<uint8_t>( ( h >> 32 ) | 1u ),
-			static_cast<uint8_t>( h >> 24 )
+			static_cast<uint8_t>( ( h >> 53 ) & 7u ),
+			static_cast<uint8_t>( ( h >> 45 ) & 0xFFu ),
+			static_cast<uint8_t>( ( ( h >> 37 ) & 0xFFu ) | 1u ),
+			static_cast<uint8_t>( ( h >> 29 ) & 0xFFu ),
+			static_cast<uint8_t>( ( h >> 26 ) & 7u ),
+			static_cast<uint8_t>( ( h >> 18 ) & 0xFFu ),
+			static_cast<uint8_t>( ( ( h >> 10 ) & 0xFFu ) | 1u ),
+			static_cast<uint8_t>( ( h >> 2 ) & 0xFFu )
 		};
 	}
 
@@ -113,22 +121,34 @@ namespace obf_impl {
 		return static_cast<uint8_t>( ( hi << 4 ) | lo );
 	}
 
+	inline constexpr auto round_forward( uint8_t value, uint8_t add, uint8_t rot, uint8_t xr, uint8_t mul ) -> uint8_t
+	{
+		value = static_cast<uint8_t>( value + add );
+		value = rol8( value, rot );
+		value ^= xr;
+		return static_cast<uint8_t>( value * mul );
+	}
+
+	inline constexpr auto round_inverse( uint8_t value, uint8_t add, uint8_t rot, uint8_t xr, uint8_t mul ) -> uint8_t
+	{
+		value = static_cast<uint8_t>( value * mul_inv( mul ) );
+		value ^= xr;
+		value = ror8( value, rot );
+		return static_cast<uint8_t>( value - add );
+	}
+
 	inline constexpr auto enc_byte( uint8_t value, const key& k ) -> uint8_t
 	{
-		value = static_cast<uint8_t>( value + k.add );
-		value = rol8( value, k.rot );
-		value ^= k.xr;
-		value = static_cast<uint8_t>( value * k.mul );
-		return sbox_forward( value, k.sbox );
+		value = round_forward( value, k.add0, k.rot0, k.xr0, k.mul0 );
+		value = sbox_forward( value, k.sbox );
+		return round_forward( value, k.add1, k.rot1, k.xr1, k.mul1 );
 	}
 
 	inline constexpr auto dec_byte( uint8_t value, const key& k ) -> uint8_t
 	{
+		value = round_inverse( value, k.add1, k.rot1, k.xr1, k.mul1 );
 		value = sbox_inverse( value, k.sbox );
-		value = static_cast<uint8_t>( value * mul_inv( k.mul ) );
-		value ^= k.xr;
-		value = ror8( value, k.rot );
-		return static_cast<uint8_t>( value - k.add );
+		return round_inverse( value, k.add0, k.rot0, k.xr0, k.mul0 );
 	}
 
 	template <size_t N>

@@ -50,12 +50,10 @@ Aucune de ces données n'est une clé fixe. La clé est recalculée au runtime a
 
 Pour un octet `b` à la position `i`, avec un sel `prev` (l'octet chiffré précédent) :
 
-1. dériver la clé `( k0, k1, k2, k3 )` avec `mix( seed, salt, i, prev )` ;
-2. `b = b + (uint8_t)k0`
-3. `b = rol( b, k1 & 7 )`
-4. `b = b ^ k2`
-5. `b = b * ( k3 | 1 )` (modulo 256, facteur impair donc inversible)
-6. S-box sur les nibbles en 4 tours façon Feistel, dépendante de la clé.
+1. dériver la clé ( deux séries de `( add, rot, xor, mul )` + une clé de S-box ) avec `mix( seed, salt, i, prev )` ;
+2. tour 1 : `b = b + add0`, `b = rol( b, rot0 )`, `b = b ^ xor0`, `b = b * mul0` (modulo 256, facteur impair donc inversible) ;
+3. S-box sur les nibbles en 4 tours façon Feistel, dépendante de la clé ;
+4. tour 2 : `b = b + add1`, `b = rol( b, rot1 )`, `b = b ^ xor1`, `b = b * mul1`.
 
 Le déchiffrement applique chaque étape dans l'ordre inverse. Toutes les opérations sont inversibles modulo 256 :
 
@@ -99,6 +97,13 @@ Le texte clair n'existe donc que le temps de l'usage.
 source            compilation            binaire                  exécution
 "aaaa"  ---->  enc_byte ( constexpr )  ---->  octets chiffrés  ---->  clair sur la pile  ---->  effacé
 ```
+
+## Types supportés
+
+- Chaînes : `char`, `wchar_t`, `char8_t` (`char16_t`, `char32_t` aussi), raw strings.
+- Scalaires : `bool`, `char`, `wchar_t`, entiers signés et non signés de 8 à 64 bits, `float`, `double`, `enum`.
+- Données binaires : n'importe quel tableau d'éléments trivially copyable (ex : `uint8_t bytes[]`, `int32_t ids[]`).
+- Toute constante ou macro passée à `obf( ... )` prend le bon chemin selon son type.
 
 ## Modules du header
 

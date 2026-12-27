@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 inline constexpr uint8_t needle_key = 0x5A;
 
@@ -67,8 +68,39 @@ inline auto count_matches( ) -> size_t
 	return hits;
 }
 
+inline auto load_own_binary( ) -> std::vector<uint8_t>
+{
+	char path[ MAX_PATH ]{ };
+	if ( GetModuleFileNameA( nullptr, path, MAX_PATH ) == 0 )
+		return { };
+	std::FILE* file = nullptr;
+	if ( fopen_s( &file, path, "rb" ) != 0 || file == nullptr )
+		return { };
+	std::fseek( file, 0, SEEK_END );
+	const long size = std::ftell( file );
+	std::fseek( file, 0, SEEK_SET );
+	if ( size <= 0 ) {
+		std::fclose( file );
+		return { };
+	}
+	std::vector<uint8_t> data( static_cast<size_t>( size ) );
+	const size_t read = std::fread( data.data( ), 1, data.size( ), file );
+	std::fclose( file );
+	data.resize( read );
+	return data;
+}
+
+inline auto count_file_matches( ) -> size_t
+{
+	const std::vector<uint8_t> data = load_own_binary( );
+	if ( data.size( ) < sizeof( needle_encoded ) )
+		return static_cast<size_t>( -1 );
+	return count_region( data.data( ), data.size( ) );
+}
+
 auto main( ) -> int
 {
+	const size_t in_file = count_file_matches( );
 	const size_t before = count_matches( );
 	size_t during = 0;
 	size_t after_wipe = 0;
@@ -85,11 +117,14 @@ auto main( ) -> int
 		after_char = count_matches( );
 	}
 	const size_t after = count_matches( );
+	std::printf( "in file: %zu\n", in_file );
 	std::printf( "before: %zu\n", before );
 	std::printf( "during: %zu\n", during );
 	std::printf( "after wipe: %zu\n", after_wipe );
 	std::printf( "after char: %zu\n", after_char );
 	std::printf( "after: %zu\n", after );
+	if ( in_file != 0 )
+		return 1;
 	if ( before != 0 )
 		return 1;
 	if ( during == 0 )

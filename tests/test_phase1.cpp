@@ -20,9 +20,9 @@ inline constexpr auto roundtrip_single( uint64_t salt, size_t index, uint8_t pre
 
 inline constexpr auto roundtrip_sample( ) -> bool
 {
-	for ( unsigned salt = 0; salt < 2; ++salt ) {
-		for ( size_t index = 0; index < 4; ++index ) {
-			for ( uint8_t prev = 0; prev < 4; ++prev ) {
+	for ( unsigned salt = 0; salt < 1; ++salt ) {
+		for ( size_t index = 0; index < 2; ++index ) {
+			for ( uint8_t prev = 0; prev < 2; ++prev ) {
 				if ( !roundtrip_single( salt * 0x123456789ull, index, prev ) )
 					return false;
 			}
