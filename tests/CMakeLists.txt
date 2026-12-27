@@ -11,20 +11,14 @@ target_include_directories( test_phase1 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.."
 add_executable( test_memory test_memory.cpp )
 target_include_directories( test_memory PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." )
 
-add_executable( test_types test_types.cpp )
-target_include_directories( test_types PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." )
-
 if ( MSVC )
 	target_compile_options( test_phase1 PRIVATE /W4 /EHsc )
 	target_compile_options( test_memory PRIVATE /W4 /EHsc )
-	target_compile_options( test_types PRIVATE /W4 /EHsc )
 else()
 	target_compile_options( test_phase1 PRIVATE -Wall -Wextra )
 	target_compile_options( test_memory PRIVATE -Wall -Wextra )
-	target_compile_options( test_types PRIVATE -Wall -Wextra )
 endif()
 
 enable_testing()
 add_test( NAME phase1 COMMAND test_phase1 )
 add_test( NAME memory COMMAND test_memory )
-add_test( NAME types COMMAND test_types )

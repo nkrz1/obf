@@ -5,11 +5,6 @@
 #include <cstdint>
 #include <cstdio>
 
-enum class mode : int32_t {
-	stealth = 42,
-	fast = 1337
-};
-
 auto encrypted_rva( const void* address ) -> std::uintptr_t
 {
 	const auto base = reinterpret_cast<std::uintptr_t>( GetModuleHandleA( nullptr ) );
@@ -40,10 +35,5 @@ auto main( ) -> int
 	auto raw = obf( R"(raw "string" here)" );
 	std::printf( "%s\n", raw.c_str( ) );
 	print_text( "raw", raw.c_str( ), raw.encrypted_address( ) );
-
-	std::printf( "number: %d\n", obf( 123456 ) );
-	std::printf( "float: %.3f\n", static_cast<double>( obf( 3.5f ) ) );
-	std::printf( "double: %.3f\n", obf( 2.718281828 ) );
-	std::printf( "enum: %d\n", static_cast<int>( obf( mode::fast ) ) );
 	return 0;
 }

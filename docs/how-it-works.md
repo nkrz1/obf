@@ -71,8 +71,6 @@ Le chaînage `prev` rend le déchiffrement séquentiel : on ne peut pas traiter 
 
 Il y a deux usages.
 
-**Valeur scalaire** (`int`, `float`, `enum`, `char`…) : la fonction `decrypt` reconstitue la valeur dans une variable locale. Elle est utilisée puis oubliée.
-
 **Chaîne** (`char*`, `wchar_t*`…) : un objet `text` est créé sur la pile, avec trois états internes.
 
 | État | Contenu |
@@ -100,10 +98,7 @@ source            compilation            binaire                  exécution
 
 ## Types supportés
 
-- Chaînes : `char`, `wchar_t`, `char8_t` (`char16_t`, `char32_t` aussi), raw strings.
-- Scalaires : `bool`, `char`, `wchar_t`, entiers signés et non signés de 8 à 64 bits, `float`, `double`, `enum`.
-- Données binaires : n'importe quel tableau d'éléments trivially copyable (ex : `uint8_t bytes[]`, `int32_t ids[]`).
-- Toute constante ou macro passée à `obf( ... )` prend le bon chemin selon son type.
+Uniquement des chaînes de caractères : `char`, `wchar_t`, `char8_t`, `char16_t`, `char32_t`, y compris les raw strings et les macros qui contiennent une chaîne.
 
 ## Modules du header
 
@@ -138,4 +133,4 @@ Avant de déchiffrer, le code vérifie son environnement. Si le contrôle échou
 - `timing_ok( )` : lit `rdtsc` avant et après une petite boucle de mélange. Si le delta est nul (compteur figé ou lecture simulée à 0) ou absurde, le contrôle échoue. Sous x64dbg, le CPU est réel, donc le delta est normal et le debug n'est pas cassé.
 - `environment_mask( )` : renvoie 0 si tout va bien, sinon une valeur non nulle (`0xA5` pour CPUID, `0x5A` pour le timing).
 
-Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout (chaînes, scalaires, binaires, `operator[]`).
+Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout (`c_str`, `operator[]`, `wipe` puis relecture).
