@@ -85,6 +85,18 @@ inline auto check_pointer_use( ) -> bool
 	return std::strcmp( obf( "ptr use" ), "ptr use" ) == 0;
 }
 
+inline auto check_raw_string( ) -> bool
+{
+	auto raw = obf( R"(raw "quoted" text)" );
+	return std::strcmp( raw.c_str( ), "raw \"quoted\" text" ) == 0;
+}
+
+inline auto check_raw_wide_string( ) -> bool
+{
+	auto raw = obf( LR"(raw wide "quoted" text)" );
+	return std::wcscmp( raw.c_str( ), L"raw wide \"quoted\" text" ) == 0;
+}
+
 auto main( ) -> int
 {
 	if ( !check_full_string( ) ) {
@@ -105,6 +117,14 @@ auto main( ) -> int
 	}
 	if ( !check_pointer_use( ) ) {
 		std::printf( "pointer use: FAIL\n" );
+		return 1;
+	}
+	if ( !check_raw_string( ) ) {
+		std::printf( "raw string: FAIL\n" );
+		return 1;
+	}
+	if ( !check_raw_wide_string( ) ) {
+		std::printf( "raw wstring: FAIL\n" );
 		return 1;
 	}
 	std::printf( "phase1: ok\n" );
