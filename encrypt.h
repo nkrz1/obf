@@ -722,6 +722,13 @@ namespace obf_impl {
 			wipe( );
 		}
 
+		auto operator[]( int index ) const -> char_t
+		{
+			if ( index < 0 )
+				return char_t{ };
+			return ( *this )[ static_cast<size_t>( index ) ];
+		}
+
 		auto operator[]( size_t index ) const -> char_t
 		{
 			if ( index >= N )
