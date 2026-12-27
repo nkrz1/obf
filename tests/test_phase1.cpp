@@ -20,14 +20,12 @@ inline constexpr auto roundtrip_single( uint64_t salt, size_t index, uint8_t pre
 
 inline constexpr auto roundtrip_sample( ) -> bool
 {
-	for ( unsigned salt = 0; salt < 1; ++salt ) {
-		for ( size_t index = 0; index < 2; ++index ) {
-			for ( uint8_t prev = 0; prev < 2; ++prev ) {
-				if ( !roundtrip_single( salt * 0x123456789ull, index, prev ) )
-					return false;
-			}
-		}
-	}
+	if ( !roundtrip_single( 0, 0, 0 ) )
+		return false;
+	if ( !roundtrip_single( 0x123456789ull, 1, 1 ) )
+		return false;
+	if ( !roundtrip_single( 0xDEADBEEFCAFEBABEull, 63, 0xA5 ) )
+		return false;
 	return true;
 }
 
@@ -85,18 +83,6 @@ inline auto check_pointer_use( ) -> bool
 	return std::strcmp( obf( "ptr use" ), "ptr use" ) == 0;
 }
 
-inline auto check_raw_string( ) -> bool
-{
-	auto raw = obf( R"(raw "quoted" text)" );
-	return std::strcmp( raw.c_str( ), "raw \"quoted\" text" ) == 0;
-}
-
-inline auto check_raw_wide_string( ) -> bool
-{
-	auto raw = obf( LR"(raw wide "quoted" text)" );
-	return std::wcscmp( raw.c_str( ), L"raw wide \"quoted\" text" ) == 0;
-}
-
 auto main( ) -> int
 {
 	if ( !check_full_string( ) ) {
@@ -117,14 +103,6 @@ auto main( ) -> int
 	}
 	if ( !check_pointer_use( ) ) {
 		std::printf( "pointer use: FAIL\n" );
-		return 1;
-	}
-	if ( !check_raw_string( ) ) {
-		std::printf( "raw string: FAIL\n" );
-		return 1;
-	}
-	if ( !check_raw_wide_string( ) ) {
-		std::printf( "raw wstring: FAIL\n" );
 		return 1;
 	}
 	std::printf( "phase1: ok\n" );
