@@ -4,5 +4,3 @@ out/
 *.user
 *.suo
 CMakeUserPresets.json
-ROADMAP.md
-docs/unxorer.md
