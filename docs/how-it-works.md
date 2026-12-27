@@ -139,3 +139,10 @@ Avant de déchiffrer, le code vérifie son environnement. Si le contrôle échou
 - `environment_mask( )` : renvoie 0 si tout va bien, sinon une valeur non nulle (`0xA5` pour CPUID, `0x5A` pour le timing).
 
 Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout (chaînes, scalaires, binaires, `operator[]`).
+
+## Obfuscation du déchiffreur
+
+- `dec_byte_obf` : l'inverse du chiffrement est éclaté en machine à états `switch` avec état `volatile`, plusieurs états factices et des transitions qui passent par `opaque_true( )`. Le graphe de contrôle est découpé en nombreux blocs difficiles à suivre.
+- `opaque_true` / `opaque_zero` : prédicats opaques toujours vrais / nuls (produit de deux entiers consécutifs toujours pair) mais calculés sur une valeur `volatile` qui change à chaque appel, donc le compilateur et le décompilateur ne peuvent pas les simplifier.
+- `key_at_obf` : ajoute un bruit nul (`opaque_zero`) et une branche factice avant la dérivation de clé.
+- Les fonctions de déchiffrement restent `inline` : le code obfusqué se recopie dans chaque appelant au lieu de laisser une fonction propre et lisible.

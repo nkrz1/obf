@@ -59,6 +59,25 @@ namespace obf_impl {
 #endif
 	}
 
+	inline auto opaque_state( ) -> uint64_t
+	{
+		static volatile uint64_t value = 0x9E3779B97F4A7C15ull;
+		value ^= 0xD6E8FEB86659FD93ull;
+		return value;
+	}
+
+	inline auto opaque_zero( ) -> uint64_t
+	{
+		const uint64_t value = opaque_state( ) | 1ull;
+		return ( value * ( value - 1ull ) ) & 1ull;
+	}
+
+	inline auto opaque_true( ) -> bool
+	{
+		const uint64_t value = opaque_state( ) | 1ull;
+		return ( ( value * ( value - 1ull ) ) & 1ull ) == 0;
+	}
+
 	inline auto cpuid_ok( ) -> bool
 	{
 		int regs[ 4 ]{};
@@ -195,6 +214,14 @@ namespace obf_impl {
 		return static_cast<uint8_t>( ( hi << 4 ) | lo );
 	}
 
+	inline auto key_at_obf( uint64_t salt, size_t index, uint8_t prev ) -> key
+	{
+		const uint64_t noise = opaque_zero( );
+		if ( !opaque_true( ) )
+			return key_at( salt ^ noise ^ 0x5A5A5A5A5A5A5A5Aull, index, prev );
+		return key_at( salt ^ noise, index, prev );
+	}
+
 	inline constexpr auto round_forward( uint8_t value, uint8_t add, uint8_t rot, uint8_t xr, uint8_t mul ) -> uint8_t
 	{
 		value = static_cast<uint8_t>( value + add );
@@ -209,6 +236,45 @@ namespace obf_impl {
 		value ^= xr;
 		value = ror8( value, rot );
 		return static_cast<uint8_t>( value - add );
+	}
+
+	inline auto dec_byte_obf( uint8_t value, const key& k ) -> uint8_t
+	{
+		volatile uint8_t current = value;
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				current = round_inverse( current, k.add1, k.rot1, k.xr1, k.mul1 );
+				state = opaque_true( ) ? 1u : 8u;
+				break;
+			case 1:
+				current = sbox_inverse( current, k.sbox );
+				state = opaque_true( ) ? 2u : 9u;
+				break;
+			case 2:
+				current = round_inverse( current, k.add0, k.rot0, k.xr0, k.mul0 );
+				state = 3;
+				break;
+			case 3:
+				return current;
+			case 4:
+			case 5:
+				state = 3;
+				break;
+			case 8:
+				current = static_cast<uint8_t>( current ^ 0xA5u );
+				state = opaque_true( ) ? 4u : 0u;
+				break;
+			case 9:
+				current = static_cast<uint8_t>( current + 0x3Cu );
+				state = opaque_true( ) ? 5u : 0u;
+				break;
+			default:
+				state = opaque_true( ) ? 0u : 3u;
+				break;
+			}
+		}
 	}
 
 	inline constexpr auto enc_byte( uint8_t value, const key& k ) -> uint8_t
@@ -252,7 +318,7 @@ namespace obf_impl {
 		for ( size_t i = 0; i < N; ++i ) {
 			const volatile uint8_t current = input.bytes[ i ];
 			const uint8_t cipher = current;
-			out[ i ] = static_cast<uint8_t>( dec_byte( cipher, key_at( input.salt, i, prev ) ) ^ mask );
+			out[ i ] = static_cast<uint8_t>( dec_byte_obf( cipher, key_at_obf( input.salt, i, prev ) ) ^ mask );
 			prev = cipher;
 		}
 	}
@@ -266,7 +332,7 @@ namespace obf_impl {
 		for ( size_t i = 0; i <= position; ++i ) {
 			const volatile uint8_t current = input.bytes[ i ];
 			const uint8_t cipher = current;
-			plain = dec_byte( cipher, key_at( input.salt, i, prev ) );
+			plain = dec_byte_obf( cipher, key_at_obf( input.salt, i, prev ) );
 			prev = cipher;
 		}
 		return static_cast<uint8_t>( plain ^ mask );
