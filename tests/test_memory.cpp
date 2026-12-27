@@ -168,14 +168,12 @@ inline auto needle_byte_sum( size_t index ) -> size_t
 	return sum;
 }
 
-inline auto needle_value( size_t index ) -> uint64_t
+TEST_NOINLINE inline auto needle_value( size_t index ) -> uint64_t
 {
+	volatile size_t slot = index;
 	uint64_t value = 0;
-	for ( size_t i = 0; i < needles[ index ].length; ++i )
-		value |= static_cast<uint64_t>( needle_byte_sum( index ) );
-	const uint8_t* data = needles[ index ].data;
-	value = 0;
-	for ( size_t i = 0; i < needles[ index ].length; ++i )
+	const uint8_t* data = needles[ slot ].data;
+	for ( size_t i = 0; i < needles[ slot ].length; ++i )
 		value |= static_cast<uint64_t>( static_cast<uint8_t>( data[ i ] ^ needle_key ) ) << ( 8 * i );
 	return value;
 }

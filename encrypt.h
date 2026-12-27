@@ -525,7 +525,7 @@ namespace obf_impl {
 				const uint8_t cipher = current;
 				out[ index ] = static_cast<uint8_t>( dec_byte_obf( cipher, key_at_obf( input.salt, index, prev ) ) ^ mask );
 				prev = cipher;
-				++index;
+				index = index + 1;
 				state = opaque_true( ) ? 1u : 6u;
 				break;
 			}
@@ -569,7 +569,7 @@ namespace obf_impl {
 				const uint8_t cipher = current;
 				plain = dec_byte_obf( cipher, key_at_obf( input.salt, index, prev ) );
 				prev = cipher;
-				++index;
+				index = index + 1;
 				state = opaque_true( ) ? 1u : 6u;
 				break;
 			}
