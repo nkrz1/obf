@@ -67,21 +67,142 @@ namespace obf_impl {
 #define OBF_NOINLINE
 #endif
 
-	inline constexpr auto opaque_mix( uint64_t x ) -> uint64_t
+	inline constexpr auto opaque_flag_link( uint64_t value ) -> uint64_t
 	{
-		x ^= 0xA0761D6478BD642Full;
-		x *= 0xE7037ED1A0B428DBull;
-		x ^= x >> 29;
-		x *= 0x8EBC6AF09C88C6E3ull;
-		x ^= x >> 32;
-		return x;
+		uint64_t x = ( value ^ 0x452821E638D01377ull ) * 0xA24BAED4963EE407ull;
+		x ^= x >> 33;
+		x *= 0xF39CC0605CEDC834ull;
+		return x ^ ( x >> 29 );
+	}
+
+	OBF_NOINLINE inline auto opaque_flag_cells( unsigned slot ) -> volatile uint64_t&
+	{
+		static volatile uint64_t cells[ 2 ] = {
+			0x452821E638D01377ull,
+			opaque_flag_link( 0x452821E638D01377ull )
+		};
+		return cells[ slot & 1u ];
+	}
+
+	OBF_NOINLINE inline auto opaque_flag( ) -> bool
+	{
+		volatile uint64_t mixed = opaque_flag_cells( 0u );
+		const uint64_t second = opaque_flag_cells( 1u );
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				mixed ^= 0x452821E638D01377ull;
+				mixed *= 0xA24BAED4963EE407ull;
+				state = 1u;
+				break;
+			case 1:
+				mixed ^= mixed >> 33;
+				mixed *= 0xF39CC0605CEDC834ull;
+				state = 2u;
+				break;
+			case 2:
+				mixed ^= mixed >> 29;
+				mixed ^= second;
+				state = 3u;
+				break;
+			case 3:
+				return ( ( mixed + 1ull ) >> 1 ) == 0;
+			case 4:
+				mixed = ~mixed;
+				state = 1u;
+				break;
+			case 5:
+				mixed += second;
+				state = 0u;
+				break;
+			default:
+				state = 5u;
+				break;
+			}
+		}
+	}
+
+	inline constexpr auto opaque_link( uint64_t value ) -> uint64_t
+	{
+		uint64_t lo = value;
+		uint64_t hi = value >> 29;
+		lo ^= 0x243F6A8885A308D3ull;
+		hi += 0x9E3779B97F4A7C15ull;
+		hi ^= lo >> 17;
+		lo *= 0xE7037ED1A0B428DBull;
+		lo ^= hi << 13;
+		hi ^= lo >> 7;
+		hi *= 0x8EBC6AF09C88C6E3ull;
+		lo += hi;
+		hi ^= hi >> 31;
+		lo ^= hi >> 32;
+		return lo ^ hi;
+	}
+
+	OBF_NOINLINE inline auto opaque_mix( uint64_t value ) -> uint64_t
+	{
+		volatile uint64_t lo = value;
+		volatile uint64_t hi = value >> 29;
+		volatile unsigned state = 0;
+		for ( ;;) {
+			switch ( state ) {
+			case 0:
+				lo ^= 0x243F6A8885A308D3ull;
+				hi += 0x9E3779B97F4A7C15ull;
+				state = opaque_flag( ) ? 1u : 8u;
+				break;
+			case 1:
+				hi ^= lo >> 17;
+				lo *= 0xE7037ED1A0B428DBull;
+				state = opaque_flag( ) ? 2u : 9u;
+				break;
+			case 2:
+				lo ^= hi << 13;
+				hi ^= lo >> 7;
+				state = opaque_flag( ) ? 3u : 10u;
+				break;
+			case 3:
+				hi *= 0x8EBC6AF09C88C6E3ull;
+				lo += hi;
+				state = opaque_flag( ) ? 4u : 0u;
+				break;
+			case 4:
+				hi ^= hi >> 31;
+				lo ^= hi >> 32;
+				state = 5u;
+				break;
+			case 5:
+				return lo ^ hi;
+			case 6:
+			case 7:
+				hi += lo;
+				state = opaque_flag( ) ? 0u : 5u;
+				break;
+			case 8:
+				lo = ~lo;
+				state = opaque_flag( ) ? 6u : 0u;
+				break;
+			case 9:
+				hi = ~hi;
+				state = opaque_flag( ) ? 7u : 1u;
+				break;
+			case 10:
+				lo ^= 0x5Au;
+				state = opaque_flag( ) ? 6u : 2u;
+				break;
+			default:
+				state = opaque_flag( ) ? 0u : 5u;
+				break;
+			}
+		}
 	}
 
 	OBF_NOINLINE inline auto opaque_cell( unsigned slot ) -> volatile uint64_t&
 	{
 		static volatile uint64_t cells[ 2 ] = {
 			0x243F6A8885A308D3ull,
-			opaque_mix( 0x243F6A8885A308D3ull )
+			opaque_link( 0x243F6A8885A308D3ull )
 		};
 		return cells[ slot & 1u ];
 	}
