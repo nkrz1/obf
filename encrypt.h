@@ -59,23 +59,32 @@ namespace obf_impl {
 #endif
 	}
 
-	inline auto opaque_state( ) -> uint64_t
+#if defined( _MSC_VER )
+#define OBF_NOINLINE __declspec( noinline )
+#elif defined( __GNUC__ )
+#define OBF_NOINLINE __attribute__( ( noinline ) )
+#else
+#define OBF_NOINLINE
+#endif
+
+	OBF_NOINLINE inline auto opaque_cell( ) -> volatile uint64_t&
 	{
 		static volatile uint64_t value = 0x9E3779B97F4A7C15ull;
-		value ^= 0xD6E8FEB86659FD93ull;
 		return value;
 	}
 
-	inline auto opaque_zero( ) -> uint64_t
+	OBF_NOINLINE inline auto opaque_zero( ) -> uint64_t
 	{
-		const uint64_t value = opaque_state( ) | 1ull;
-		return ( value * ( value - 1ull ) ) & 1ull;
+		const uint64_t first = opaque_cell( );
+		const uint64_t second = opaque_cell( );
+		return first ^ second;
 	}
 
-	inline auto opaque_true( ) -> bool
+	OBF_NOINLINE inline auto opaque_true( ) -> bool
 	{
-		const uint64_t value = opaque_state( ) | 1ull;
-		return ( ( value * ( value - 1ull ) ) & 1ull ) == 0;
+		const uint64_t first = opaque_cell( );
+		const uint64_t second = opaque_cell( );
+		return first == second;
 	}
 
 	inline auto cpuid_ok( ) -> bool
@@ -242,7 +251,7 @@ namespace obf_impl {
 	{
 		volatile uint8_t lo = static_cast<uint8_t>( value & 0x0Fu );
 		volatile uint8_t hi = static_cast<uint8_t>( value >> 4 );
-		volatile unsigned state = 0;
+		volatile unsigned state = static_cast<unsigned>( opaque_zero( ) & 7ull );
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
@@ -290,7 +299,7 @@ namespace obf_impl {
 	inline auto dec_byte_obf( uint8_t value, const key& k ) -> uint8_t
 	{
 		volatile uint8_t current = value;
-		volatile unsigned state = 0;
+		volatile unsigned state = static_cast<unsigned>( opaque_zero( ) & 7ull );
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
@@ -365,7 +374,7 @@ namespace obf_impl {
 		const uint8_t mask = environment_mask( );
 		volatile size_t index = 0;
 		volatile uint8_t prev = 0;
-		volatile unsigned state = 0;
+		volatile unsigned state = static_cast<unsigned>( opaque_zero( ) & 7ull );
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
@@ -409,7 +418,7 @@ namespace obf_impl {
 		volatile size_t index = 0;
 		volatile uint8_t prev = 0;
 		volatile uint8_t plain = 0;
-		volatile unsigned state = 0;
+		volatile unsigned state = static_cast<unsigned>( opaque_zero( ) & 7ull );
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
