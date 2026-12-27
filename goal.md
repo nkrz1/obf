@@ -1,18 +1,18 @@
-[ ] string
-[ ] macro
-[ ] enum
-[ ] char
-[ ] wchar_t
-[ ] pointer
-[ ] int8_t
-[ ] int16_t
-[ ] int32_t
-[ ] int64_t
-[ ] float
-[ ] double
-[ ] string
-[ ] u8 string
-[ ] wstring
-[ ] raw string
-[ ] raw wstring
-[ ] binary data
+[x] string
+[x] macro
+[x] enum
+[x] char
+[x] wchar_t
+[x] pointer
+[x] int8_t
+[x] int16_t
+[x] int32_t
+[x] int64_t
+[x] float
+[x] double
+[x] string
+[x] u8 string
+[x] wstring
+[x] raw string
+[x] raw wstring
+[x] binary data

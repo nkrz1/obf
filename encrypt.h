@@ -1,7 +1,9 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace obf_impl {
 
@@ -190,9 +192,55 @@ namespace obf_impl {
 		return static_cast<char32_t>( code );
 	}
 
+	inline auto wipe_raw( uint8_t* raw, size_t size ) -> void
+	{
+		volatile uint8_t* p = raw;
+		for ( size_t i = 0; i < size; ++i ) {
+			p[ i ] = 0;
+		}
+	}
+
+	template <class t>
+	inline constexpr auto to_bits( t value ) -> uint64_t
+	{
+		if constexpr ( std::is_floating_point_v< t > ) {
+			if constexpr ( sizeof( t ) == 4 )
+				return static_cast<uint64_t>( std::bit_cast< uint32_t >( value ) );
+			else
+				return std::bit_cast< uint64_t >( value );
+		}
+		else if constexpr ( std::is_same_v< t, bool > ) {
+			return value ? 1u : 0u;
+		}
+		else if constexpr ( std::is_enum_v< t > ) {
+			using underlying = std::underlying_type_t< t >;
+			return static_cast<uint64_t>( static_cast<std::make_unsigned_t<underlying>>( static_cast<underlying>( value ) ) );
+		}
+		else {
+			return static_cast<uint64_t>( static_cast<std::make_unsigned_t<t>>( value ) );
+		}
+	}
+
+	template <class t>
+	inline auto from_bits( uint64_t bits ) -> t
+	{
+		if constexpr ( std::is_floating_point_v< t > ) {
+			if constexpr ( sizeof( t ) == 4 )
+				return std::bit_cast< t >( static_cast<uint32_t>( bits ) );
+			else
+				return std::bit_cast< t >( bits );
+		}
+		return static_cast<t>( bits );
+	}
+
 	template <class char_t, size_t N>
 	struct text_store {
 		store< N * sizeof( char_t ) > data;
+	};
+
+	template <class t>
+	struct value_store {
+		store< sizeof( t ) > data;
 	};
 
 	template <class char_t, size_t N>
@@ -203,6 +251,33 @@ namespace obf_impl {
 			encode_char( static_cast<char32_t>( input[ i ] ), sizeof( char_t ), raw + i * sizeof( char_t ) );
 		}
 		return text_store< char_t, N >{ encrypt_bytes( raw, salt ) };
+	}
+
+	template <class t>
+		requires( !std::is_array_v<t> && std::is_trivially_copyable_v<t> &&
+			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> && sizeof( t ) <= 8 )
+	inline constexpr auto encrypt_value( t value, uint64_t salt ) -> value_store< t >
+	{
+		uint8_t raw[ sizeof( t ) ]{};
+		const uint64_t bits = to_bits( value );
+		for ( size_t i = 0; i < sizeof( t ); ++i ) {
+			raw[ i ] = static_cast<uint8_t>( bits >> ( 8 * i ) );
+		}
+		return value_store< t >{ encrypt_bytes( raw, salt ) };
+	}
+
+	template <class char_t, size_t N>
+	inline constexpr auto encrypt( const char_t ( &input )[ N ], uint64_t salt ) -> text_store< char_t, N >
+	{
+		return encrypt_text( input, salt );
+	}
+
+	template <class t>
+		requires( !std::is_array_v<t> && std::is_trivially_copyable_v<t> &&
+			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> && sizeof( t ) <= 8 )
+	inline constexpr auto encrypt( t value, uint64_t salt ) -> value_store< t >
+	{
+		return encrypt_value( value, salt );
 	}
 
 	enum class lock_state : uint8_t {
@@ -301,14 +376,6 @@ namespace obf_impl {
 			return static_cast<char_t>( code );
 		}
 
-		static auto wipe_raw( uint8_t* raw, size_t size ) -> void
-		{
-			volatile uint8_t* p = raw;
-			for ( size_t i = 0; i < size; ++i ) {
-				p[ i ] = 0;
-			}
-		}
-
 		mutable char_t buf[ N ];
 		const text_store< char_t, N >* source;
 		mutable lock_state status;
@@ -320,9 +387,22 @@ namespace obf_impl {
 		return text< char_t, N >( encrypted );
 	}
 
+	template <class t>
+	inline auto decrypt( const value_store< t >& encrypted ) -> t
+	{
+		uint8_t raw[ sizeof( t ) ]{};
+		decrypt_bytes( encrypted.data, raw );
+		uint64_t bits = 0;
+		for ( size_t i = 0; i < sizeof( t ); ++i ) {
+			bits |= static_cast<uint64_t>( raw[ i ] ) << ( 8 * i );
+		}
+		wipe_raw( raw, sizeof( raw ) );
+		return from_bits< t >( bits );
+	}
+
 }
 
 #define obf( ... ) ( obf_impl::decrypt( [ ]( ) -> const auto& { \
-	static constexpr auto encrypted = obf_impl::encrypt_text( ( __VA_ARGS__ ), obf_impl::site_salt( __COUNTER__ ) ); \
+	static constexpr auto encrypted = obf_impl::encrypt( ( __VA_ARGS__ ), obf_impl::site_salt( __COUNTER__ ) ); \
 	return encrypted; \
 }( ) ) )
