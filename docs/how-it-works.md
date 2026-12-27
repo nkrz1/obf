@@ -1,0 +1,133 @@
+# Comment ça marche
+
+## Idée générale
+
+Une valeur écrite dans le code source reste chiffrée dans le binaire. Elle n'est déchiffrée qu'au moment où le programme l'utilise. Après l'usage, elle est effacée ou remise chiffrée.
+
+Exemple :
+
+- Source : `"aaaa"`
+- Dans le binaire : `qsdahohjio` (octets chiffrés)
+- Pendant l'appel : `aaaa` (buffer pile)
+- Après l'appel : `qsdahohjio` ou zéros
+
+Rien de tout ça n'est visible pour qui lit le binaire sans exécuter le code.
+
+## Menace : déobfuscation statique
+
+Un outil comme [unxorer](https://github.com/SamuelTulach/unxorer) émule les chemins d'exécution avec Unicorn et cherche des chaînes sur la pile. Un simple XOR avec une clé constante est cassé tout de suite : un outil trouve la boucle, la clé, et recalcule le clair sans lancer le programme.
+
+Conséquences pour nous :
+
+- **Pas de XOR seul.** Chaque octet passe par plusieurs opérations non linéaires.
+- **Pas de clé constante.** La clé change par build, par usage de macro, et par position.
+- **Pas de boucle simple.** La clé n'est jamais stockée en clair dans le binaire : elle est recalculée à partir du salt.
+- **Mélange entre octets.** L'octet chiffré dépend de l'octet précédent, donc impossible de déchiffrer un octet isolé.
+- **Effacer la pile.** Après l'usage, le clair est écrasé pour qu'un scan de pile ne le trouve pas.
+
+Un émulateur peut toujours exécuter la fonction de déchiffrement, puisque le code est dans le binaire. Le but est de rendre l'analyse chère, pas impossible.
+
+## Étapes
+
+### 1. Compilation (compile-time)
+
+La macro `obf( valeur )` crée un objet `constexpr`. Cet objet contient :
+
+- les octets chiffrés ;
+- un salt (nombre unique par usage).
+
+Le chiffrement se fait avec des fonctions `constexpr` : tout le calcul a lieu pendant la compilation. Le compilateur met l'objet final dans la section constante du binaire. Le texte clair n'est jamais écrit dans le binaire.
+
+La clé d'un octet vient de :
+
+- la seed de build (`__DATE__` + `__TIME__`), donc les clés changent à chaque compilation ;
+- le salt de l'objet (différent pour chaque appel de macro) ;
+- la position de l'octet.
+
+Aucune de ces données n'est une clé fixe. La clé est recalculée au runtime avec `detail::mix`.
+
+### 2. Chiffrement d'un octet
+
+Pour un octet `b` à la position `i`, avec un sel `prev` (l'octet chiffré précédent) :
+
+1. dériver la clé `( k0, k1, k2, k3 )` avec `mix( seed, salt, i, prev )` ;
+2. `b = b + (uint8_t)k0`
+3. `b = rol( b, k1 & 7 )`
+4. `b = b ^ k2`
+5. `b = b * ( k3 | 1 )` (modulo 256, facteur impair donc inversible)
+6. S-box sur les nibbles en 4 tours façon Feistel, dépendante de la clé.
+
+Le déchiffrement applique chaque étape dans l'ordre inverse. Toutes les opérations sont inversibles modulo 256 :
+
+| Étape | Inverse |
+|-------|---------|
+| addition de `k0` | soustraction de `k0` |
+| rotation gauche | rotation droite |
+| XOR `k2` | XOR `k2` |
+| multiplication par `k3\|1` | multiplication par `inv( k3\|1 )` |
+| S-box Feistel | même réseau, tours dans l'ordre inverse |
+
+Le chaînage `prev` rend le déchiffrement séquentiel : on ne peut pas traiter un octet sans avoir traité le précédent.
+
+### 3. Déchiffrement au runtime
+
+Il y a deux usages.
+
+**Valeur scalaire** (`int`, `float`, `enum`, `char`…) : la fonction `decrypt` reconstitue la valeur dans une variable locale. Elle est utilisée puis oubliée.
+
+**Chaîne** (`char*`, `wchar_t*`…) : un objet `text` est créé sur la pile, avec trois états internes.
+
+| État | Contenu |
+|------|---------|
+| `locked` | rien en clair, les octets chiffrés restent dans `.rdata` |
+| `clear` | le buffer pile contient le texte clair (après `c_str( )` ou `data( )`) |
+| `wiped` | le buffer est remis à zéro par `wipe( )` ou le destructeur (écriture `volatile`) |
+
+### 4. Déchiffrement progressif
+
+Pour les chaînes, l'accès peut se faire caractère par caractère :
+
+- lire `s[ i ]` déchiffre seulement le caractère `i` (et ceux avant lui, à cause du chaînage) et renvoie une copie : rien n'est gardé en clair ;
+- lire `s.c_str( )` déchiffre tout le buffer d'un coup et passe en état `clear` ;
+- `s.wipe( )` efface le buffer et repasse en état `wiped`, et le destructeur efface aussi.
+
+Le texte clair n'existe donc que le temps de l'usage.
+
+## Schéma
+
+```
+source            compilation            binaire                  exécution
+"aaaa"  ---->  enc_byte ( constexpr )  ---->  octets chiffrés  ---->  clair sur la pile  ---->  effacé
+```
+
+## Modules du header
+
+| Module | Rôle |
+|--------|------|
+| `detail::mix` | mélange 64 bits entre les valeurs |
+| `detail::fnv1a` | hash pour la seed de build |
+| `detail::key_at` | clé d'un octet selon seed, salt, position et chaînage |
+| `detail::enc_byte` | chiffre un octet |
+| `detail::dec_byte` | déchiffre un octet |
+| `detail::store` | objet constexpr des octets chiffrés |
+| `detail::site_salt` | salt unique par usage de macro |
+| `text` | buffer pile déchiffré à la demande puis effacé |
+| `decrypt` | point d'entrée runtime pour chaque type |
+
+Chaque module fait une seule chose.
+
+## Limites connues
+
+- Le texte clair existe un court instant sur la pile. Un debugger ou un émulateur peut le voir pendant l'appel.
+- Le déchiffreur est dans le binaire. Un émulateur comme Unicorn peut exécuter la fonction de déchiffrement.
+- Pas d'anti-debug dans cette version.
+- `pointer` : une adresse est connue seulement au runtime, donc pas de chiffrement compile-time. À traiter à part.
+- C++20 est nécessaire (fonctions `constexpr` évoluées).
+- Le buffer d'une chaîne vit jusqu'à la fin de l'expression complète. Pour le garder, l'assigner à une variable : `auto s = obf( "texte" );`.
+
+## Pistes anti-émulation (plus tard)
+
+- Ajouter une part de clé venant du runtime (`__rdtsc`, adresse d'une variable locale), impossible à connaître en statique.
+- Couper la fonction de déchiffrement en plusieurs fonctions et mélanger l'ordre des étapes.
+- Vérifier `cpuid` / `rdtsc` pour repérer un émulateur.
+- Rendre le déchiffrement dépendant d'un état global (compteur) pour que deux appels ne donnent pas le même résultat.
