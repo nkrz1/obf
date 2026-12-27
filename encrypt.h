@@ -67,24 +67,40 @@ namespace obf_impl {
 #define OBF_NOINLINE
 #endif
 
-	OBF_NOINLINE inline auto opaque_cell( ) -> volatile uint64_t&
+	inline constexpr auto opaque_mix( uint64_t x ) -> uint64_t
 	{
-		static volatile uint64_t value = 0x9E3779B97F4A7C15ull;
-		return value;
+		x ^= 0xA0761D6478BD642Full;
+		x *= 0xE7037ED1A0B428DBull;
+		x ^= x >> 29;
+		x *= 0x8EBC6AF09C88C6E3ull;
+		x ^= x >> 32;
+		return x;
+	}
+
+	OBF_NOINLINE inline auto opaque_cell( unsigned slot ) -> volatile uint64_t&
+	{
+		static volatile uint64_t cells[ 2 ] = {
+			0x243F6A8885A308D3ull,
+			opaque_mix( 0x243F6A8885A308D3ull )
+		};
+		return cells[ slot & 1u ];
 	}
 
 	OBF_NOINLINE inline auto opaque_zero( ) -> uint64_t
 	{
-		const uint64_t first = opaque_cell( );
-		const uint64_t second = opaque_cell( );
-		return first ^ second;
+		volatile uint64_t first = opaque_cell( 0u );
+		volatile uint64_t second = opaque_cell( 1u );
+		const uint64_t mixed = opaque_mix( first );
+		return mixed ^ second;
 	}
 
 	OBF_NOINLINE inline auto opaque_true( ) -> bool
 	{
-		const uint64_t first = opaque_cell( );
-		const uint64_t second = opaque_cell( );
-		return first == second;
+		const uint64_t first = opaque_cell( 0u );
+		const uint64_t second = opaque_cell( 1u );
+		const uint64_t left = opaque_mix( first );
+		const uint64_t diff = left ^ second;
+		return ( ( diff + 1ull ) >> 1 ) == 0;
 	}
 
 	inline auto cpuid_ok( ) -> bool
