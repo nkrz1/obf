@@ -1,153 +1,155 @@
-# Comment ça marche
+# How it works
 
-## Idée générale
+## Main idea
 
-Une valeur écrite dans le code source reste chiffrée dans le binaire. Elle n'est déchiffrée qu'au moment où le programme l'utilise. Après l'usage, elle est effacée ou remise chiffrée.
+A value written in the source code stays encrypted in the binary. It is decrypted only at the moment the program uses it. After use, it is wiped or put back to its encrypted form.
 
-Exemple :
+Example:
 
-- Source : `"aaaa"`
-- Dans le binaire : `qsdahohjio` (octets chiffrés)
-- Pendant l'appel : `aaaa` (buffer pile)
-- Après l'appel : `qsdahohjio` ou zéros
+- Source: `"aaaa"`
+- In the binary: encrypted bytes
+- During the call: `aaaa` (stack buffer)
+- After the call: zeros or encrypted bytes again
 
-Rien de tout ça n'est visible pour qui lit le binaire sans exécuter le code.
+A static reader cannot see the clear value.
 
-## Menace : déobfuscation statique
+## Threat: static deobfuscation
 
-Un outil comme [unxorer](https://github.com/SamuelTulach/unxorer) émule les chemins d'exécution avec Unicorn et cherche des chaînes sur la pile. Un simple XOR avec une clé constante est cassé tout de suite : un outil trouve la boucle, la clé, et recalcule le clair sans lancer le programme.
+A tool like [unxorer](https://github.com/SamuelTulach/unxorer) emulates execution paths with Unicorn and looks for strings on the stack. A simple XOR with a constant key breaks at once: the tool finds the loop, the key, and recomputes the clear value without running the program.
 
-Conséquences pour nous :
+What follows for this header:
 
-- **Pas de XOR seul.** Chaque octet passe par plusieurs opérations non linéaires.
-- **Pas de clé constante.** La clé change par build, par usage de macro, et par position.
-- **Pas de boucle simple.** La clé n'est jamais stockée en clair dans le binaire : elle est recalculée à partir du salt.
-- **Mélange entre octets.** L'octet chiffré dépend de l'octet précédent, donc impossible de déchiffrer un octet isolé.
-- **Effacer la pile.** Après l'usage, le clair est écrasé pour qu'un scan de pile ne le trouve pas.
+- **No XOR alone.** Each byte goes through several non-linear operations.
+- **No constant key.** The key changes per build, per macro call site, and per byte position.
+- **No simple loop.** The key is never stored in clear in the binary. It is recomputed from the salt at runtime.
+- **Chaining between bytes.** Each cipher byte depends on the previous cipher byte, so a single byte cannot be decrypted alone.
+- **Wipe memory.** After use, the clear value is overwritten so a stack scan does not find it.
 
-Un émulateur peut toujours exécuter la fonction de déchiffrement, puisque le code est dans le binaire. Le but est de rendre l'analyse chère, pas impossible.
+An emulator can still execute the decryption function, because the code is in the binary. The goal is to make analysis expensive, not impossible.
 
-## Étapes
+## Steps
 
-### 1. Compilation (compile-time)
+### 1. Compilation (compile time)
 
-La macro `obf( valeur )` crée un objet `constexpr`. Cet objet contient :
+The `obf( value )` macro creates a `constexpr` object. This object contains:
 
-- les octets chiffrés ;
-- un salt (nombre unique par usage).
+- the encrypted bytes;
+- a salt (unique number per call site).
 
-Le chiffrement se fait avec des fonctions `constexpr` : tout le calcul a lieu pendant la compilation. Le compilateur met l'objet final dans la section constante du binaire. Le texte clair n'est jamais écrit dans le binaire.
+Encryption runs with `constexpr` functions: all computation happens at compile time. The compiler places the final object in the constant section of the binary. The clear text is never written in the binary.
 
-La clé d'un octet vient de :
+The key of a byte comes from:
 
-- la seed de build (`__DATE__` + `__TIME__`), donc les clés changent à chaque compilation ;
-- le salt de l'objet (différent pour chaque appel de macro) ;
-- la position de l'octet.
+- the build seed (`__DATE__` + `__TIME__`), so keys change on each build;
+- the salt of the object (different for each macro call);
+- the byte position;
+- the previous cipher byte.
 
-Aucune de ces données n'est une clé fixe. La clé est recalculée au runtime avec `detail::mix`.
+None of these values is a fixed key. The key is recomputed at runtime with `obf_impl::mix`.
 
-### 2. Chiffrement d'un octet
+### 2. Byte encryption
 
-Pour un octet `b` à la position `i`, avec un sel `prev` (l'octet chiffré précédent) :
+For a byte `b` at position `i`, with `prev` (the previous cipher byte):
 
-1. dériver la clé ( deux séries de `( add, rot, xor, mul )` + une clé de S-box ) avec `mix( seed, salt, i, prev )` ;
-2. tour 1 : `b = b + add0`, `b = rol( b, rot0 )`, `b = b ^ xor0`, `b = b * mul0` (modulo 256, facteur impair donc inversible) ;
-3. S-box sur les nibbles en 4 tours façon Feistel, dépendante de la clé ;
-4. tour 2 : `b = b + add1`, `b = rol( b, rot1 )`, `b = b ^ xor1`, `b = b * mul1`.
+1. derive the key (two sets of `add, rot, xor, mul` plus a S-box key) with `key_at( salt, i, prev )`;
+2. round 1: `b = b + add0`, `b = rol( b, rot0 )`, `b = b ^ xor0`, `b = b * mul0` (modulo 256, odd factor so invertible);
+3. S-box on the nibbles, 4 rounds, Feistel style, keyed by the S-box key;
+4. round 2: `b = b + add1`, `b = rol( b, rot1 )`, `b = b ^ xor1`, `b = b * mul1`.
 
-Le déchiffrement applique chaque étape dans l'ordre inverse. Toutes les opérations sont inversibles modulo 256 :
+Decryption applies each step in reverse order. All operations are invertible modulo 256:
 
-| Étape | Inverse |
-|-------|---------|
-| addition de `k0` | soustraction de `k0` |
-| rotation gauche | rotation droite |
-| XOR `k2` | XOR `k2` |
-| multiplication par `k3\|1` | multiplication par `inv( k3\|1 )` |
-| S-box Feistel | même réseau, tours dans l'ordre inverse |
-
-Le chaînage `prev` rend le déchiffrement séquentiel : on ne peut pas traiter un octet sans avoir traité le précédent.
-
-### 3. Déchiffrement au runtime
-
-Il y a deux usages.
-
-**Valeur scalaire** (`int`, `float`, `enum`, `char`…) : la fonction `decrypt` reconstitue la valeur dans une variable locale. Elle est utilisée puis oubliée.
-
-**Chaîne** (`char*`, `wchar_t*`…) : un objet `text` est créé sur la pile, avec trois états internes.
-
-| État | Contenu |
+| Step | Inverse |
 |------|---------|
-| `locked` | rien en clair, les octets chiffrés restent dans `.rdata` |
-| `clear` | le buffer pile contient le texte clair (après `c_str( )` ou `data( )`) |
-| `wiped` | le buffer est remis à zéro par `wipe( )` ou le destructeur (écriture `volatile`) |
+| add `k0` | subtract `k0` |
+| rotate left | rotate right |
+| XOR `k2` | XOR `k2` |
+| multiply by `k3 \| 1` | multiply by `inv( k3 \| 1 )` |
+| 4-round nibble Feistel S-box | same network, rounds in reverse order |
 
-### 4. Déchiffrement progressif
+The `prev` chaining makes decryption sequential: a byte cannot be processed before the previous one.
 
-Pour les chaînes, l'accès peut se faire caractère par caractère :
+### 3. Runtime decryption
 
-- lire `s[ i ]` déchiffre seulement le caractère `i` (et ceux avant lui, à cause du chaînage) et renvoie une copie : rien n'est gardé en clair ;
-- lire `s.c_str( )` déchiffre tout le buffer d'un coup et passe en état `clear` ;
-- `s.wipe( )` efface le buffer et repasse en état `wiped`, et le destructeur efface aussi.
+There are two paths.
 
-Le texte clair n'existe donc que le temps de l'usage.
+**Scalar value** (`int`, `float`, `enum`, `char`, ...): `decrypt` rebuilds the value in a local variable. It is used and forgotten.
 
-## Schéma
+**String** (`char*`, `wchar_t*`, ...): a `text` object is created on the stack, with three internal states.
+
+| State | Content |
+|-------|---------|
+| `locked` | nothing in clear, encrypted bytes stay in `.rdata` |
+| `clear` | the stack buffer holds the clear text (after `c_str( )` or `data( )`) |
+| `wiped` | the buffer is zeroed by `wipe( )` or the destructor (using `volatile` writes) |
+
+### 4. Progressive decryption
+
+For strings, access can be done character by character:
+
+- reading `s[ i ]` decrypts only character `i` (and the bytes before it, because of the chaining) and returns a copy: nothing stays in clear;
+- reading `s.c_str( )` or `s.data( )` decrypts the whole buffer at once and moves to state `clear`;
+- `s.wipe( )` zeroes the buffer and moves to state `wiped`; the destructor also wipes.
+
+The clear text only exists for the time of use.
+
+## Diagram
 
 ```
-source            compilation            binaire                  exécution
-"aaaa"  ---->  enc_byte ( constexpr )  ---->  octets chiffrés  ---->  clair sur la pile  ---->  effacé
+source            compilation            binary                  execution
+"aaaa"  ---->  enc_byte ( constexpr )  ---->  encrypted bytes  ---->  clear on stack  ---->  wiped
 ```
 
-## Types supportés
+## Supported types
 
-- Chaînes : `char`, `wchar_t`, `char8_t` (`char16_t`, `char32_t` aussi), raw strings.
-- Scalaires : `bool`, `char`, `wchar_t`, entiers signés et non signés de 8 à 64 bits, `float`, `double`, `enum`.
-- Données binaires : n'importe quel tableau d'éléments trivially copyable (ex : `uint8_t bytes[]`, `int32_t ids[]`).
-- Toute constante ou macro passée à `obf( ... )` prend le bon chemin selon son type.
+- Strings: `char`, `wchar_t`, `char8_t` (`char16_t`, `char32_t` too), raw strings.
+- Scalars: `bool`, `char`, `wchar_t`, signed and unsigned integers from 8 to 64 bits, `float`, `double`, `enum` and `enum class`.
+- Binary data: `constexpr` arrays of char-like elements, including `uint8_t[]`.
+- Any constant or macro passed to `obf( ... )` takes the right path according to its type.
+- Pointers: an address is only known at runtime, so `obf( pointer )` is rejected by the type constraints. Handle pointers separately.
 
-## Modules du header
+## Header modules
 
-| Module | Rôle |
+All code is in namespace `obf_impl`, inline, header-only.
+
+| Module | Role |
 |--------|------|
-| `detail::mix` | mélange 64 bits entre les valeurs |
-| `detail::fnv1a` | hash pour la seed de build |
-| `detail::key_at` | clé d'un octet selon seed, salt, position et chaînage |
-| `detail::enc_byte` | chiffre un octet |
-| `detail::dec_byte` | déchiffre un octet |
-| `detail::store` | objet constexpr des octets chiffrés |
-| `detail::site_salt` | salt unique par usage de macro |
-| `text` | buffer pile déchiffré à la demande puis effacé |
-| `decrypt` | point d'entrée runtime pour chaque type |
+| `mix` | 64-bit mixing between values |
+| `fnv1a` | hash for the build seed |
+| `key_at` | byte key from salt, position, previous byte and chaining |
+| `enc_byte` / `dec_byte` | encrypt or decrypt one byte (clean reference path) |
+| `store` | constexpr object holding the encrypted bytes and salt |
+| `encrypt_text` / `encrypt_value` | constexpr encryption for strings and scalars |
+| `site_salt` | unique salt per macro call (`__COUNTER__`) |
+| `text` | stack buffer decrypted on demand, then wiped |
+| `decrypt` | runtime entry point for each type |
 
-Chaque module fait une seule chose.
+## Known limits
 
-## Limites connues
+- The clear text exists for a short time on the stack. A debugger or an emulator can see it during the call.
+- The decryptor is in the binary. An emulator like Unicorn can execute the decryption function.
+- `cpuid` and `rdtsc` checks can corrupt output under some emulators. They do not break normal debugging.
+- C++20 is required (advanced `constexpr` functions).
+- The buffer of a string lives until the end of the full expression. To keep it longer, assign it to a variable: `auto s = obf( "text" );`.
+- x86 and x64 only.
 
-- Le texte clair existe un court instant sur la pile. Un debugger ou un émulateur peut le voir pendant l'appel.
-- Le déchiffreur est dans le binaire. Un émulateur comme Unicorn peut exécuter la fonction de déchiffrement.
-- Pas d'anti-debug dans cette version.
-- `pointer` : une adresse est connue seulement au runtime, donc pas de chiffrement compile-time. À traiter à part.
-- C++20 est nécessaire (fonctions `constexpr` évoluées).
-- Le buffer d'une chaîne vit jusqu'à la fin de l'expression complète. Pour le garder, l'assigner à une variable : `auto s = obf( "texte" );`.
+## Anti-emulator checks
 
-## Contrôles anti-émulateur
+Before decrypting, the code checks its environment. If a check fails, a mask is applied to each decrypted byte: the text comes out corrupted.
 
-Avant de déchiffrer, le code vérifie son environnement. Si le contrôle échoue, un masque est appliqué sur chaque octet déchiffré : le texte sort corrompu.
+- `cpuid_ok( )`: checks the basic CPUID leaves (SSE, SSE2), the presence of extended leaves and a non-empty brand string. A simple emulator like Unicorn does not always give these values.
+- `timing_ok( )`: reads `rdtsc` before and after a small mix loop. If the delta is zero (stopped counter or simulated zero read) or absurd, the check fails. Under x64dbg the CPU is real, so the delta is normal and debugging still works.
+- `environment_mask( )`: returns 0 when all is fine, otherwise a non-zero value (`0xA5` for CPUID, `0x5A` for timing).
 
-- `cpuid_ok( )` : vérifie les feuilles CPUID de base (SSE, SSE2), la présence des feuilles étendues et une chaîne de marque non vide. Un émulateur simplifié comme Unicorn ne fournit pas toujours ces valeurs.
-- `timing_ok( )` : lit `rdtsc` avant et après une petite boucle de mélange. Si le delta est nul (compteur figé ou lecture simulée à 0) ou absurde, le contrôle échoue. Sous x64dbg, le CPU est réel, donc le delta est normal et le debug n'est pas cassé.
-- `environment_mask( )` : renvoie 0 si tout va bien, sinon une valeur non nulle (`0xA5` pour CPUID, `0x5A` pour le timing).
+The mask is applied in `decrypt_bytes` and `decrypt_byte_at`, so everywhere: strings, scalars, binary data and `operator[]`.
 
-Le masque est appliqué dans `decrypt_bytes` et `decrypt_byte_at`, donc partout (chaînes, scalaires, binaires, `operator[]`).
+## Decryptor obfuscation
 
-## Obfuscation du déchiffreur
-
-- `dec_byte_obf` : l'inverse du chiffrement est éclaté en machine à états `switch` avec état `volatile`, plusieurs états factices et des transitions qui passent par `opaque_true( )`. Le graphe de contrôle est découpé en nombreux blocs difficiles à suivre.
-- `sbox_inverse_obf` : les 4 tours du S-box inverse sont aussi une machine à états `opaque_true` avec états factices.
-- `decrypt_bytes` et `decrypt_byte_at` : les boucles de déchiffrement sont éclatées en machine à états (`index` et `prev` en `volatile`, états factices, branche de corruption jamais prise).
-- `opaque_true` / `opaque_zero` : fonctions `noinline`. `opaque_cell` renvoie une des deux cellules `volatile` (graine et `opaque_link( graine )`). `opaque_zero` recalcule `opaque_mix( cellule 0 )` et le XOR avec la cellule 1 (toujours 0) ; `opaque_true` compare les deux valeurs par `( ( diff + 1 ) >> 1 ) == 0` (toujours vrai).
-- `opaque_mix` : machine à états `switch` `noinline` (états 0 à 5, états factices 6 à 10) avec deux accumulateurs croisés `lo` / `hi` (`volatile`), chaque transition testant `opaque_flag( )`. `opaque_link` est la version constexpr, utilisée seulement pour la table d'initialisation.
-- `opaque_flag` : sa propre machine à états `switch` `noinline` sur une autre paire de cellules `volatile` liées par `opaque_flag_link`, renvoie toujours vrai.
-- Le compilateur ne peut rien plier (appels non inlinés, lectures volatiles). Le résultat sert au calcul de clé et à l'état du switch (`opaque_zero( ) & 7`).
-- `key_at_obf` : ajoute un bruit nul (`opaque_zero`) et une branche factice avant la dérivation de clé.
-- Les fonctions de déchiffrement restent `inline` : le code obfusqué se recopie dans chaque appelant au lieu de laisser une fonction propre et lisible.
+- `dec_byte_obf`: the inverse of the encryption is split into a `switch` state machine with a `volatile` state, several decoy states and transitions that go through `opaque_true( )`. The control flow graph is cut into many blocks that are hard to follow.
+- `sbox_inverse_obf`: the 4 inverse S-box rounds are also a state machine with `opaque_true( )` and decoy states.
+- `decrypt_bytes` and `decrypt_byte_at`: the decryption loops are split into state machines (`index` and `prev` are `volatile`, decoy states, a corruption branch that is never taken).
+- `opaque_true` / `opaque_zero`: `noinline` functions. `opaque_cell` returns one of two `volatile` cells (seed and `opaque_link( seed )`). `opaque_zero` recomputes `opaque_mix( cell 0 )` and XORs it with cell 1 (always 0). `opaque_true` compares the two values with `( ( diff + 1 ) >> 1 ) == 0` (always true).
+- `opaque_mix`: `noinline` `switch` state machine (states 0 to 5, decoy states 6 to 10) with two cross accumulators `lo` / `hi` (`volatile`); each transition tests `opaque_flag( )`. `opaque_link` is the constexpr version, used only for the init table.
+- `opaque_flag`: its own `noinline` `switch` state machine over another pair of `volatile` cells linked by `opaque_flag_link`; always returns true.
+- The compiler cannot fold anything (non-inlined calls, volatile reads). The result feeds the key derivation and the switch start state (`opaque_zero( ) & 7`).
+- `key_at_obf`: adds a zero noise (`opaque_zero`) and a decoy branch before key derivation.
+- Decryption functions stay `inline`: the obfuscated code is copied into each caller instead of leaving a clean readable function.
