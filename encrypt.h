@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -36,8 +38,12 @@ namespace obf_impl {
 		return mix( build_seed ^ ( static_cast<uint64_t>( site ) * 0x9E3779B97F4A7C15ull ) );
 	}
 
+	static constexpr uint64_t opaque_seed0 = mix( build_seed ^ 0x452821E638D01377ull );
+	static constexpr uint64_t opaque_seed1 = mix( build_seed ^ 0x243F6A8885A308D3ull );
+
 	inline auto cpu_id( int ( &regs )[ 4 ], int leaf, int subleaf ) -> void
 	{
+#if defined( _M_IX86 ) || defined( _M_X64 ) || defined( __i386__ ) || defined( __x86_64__ )
 #if defined( _MSC_VER )
 		__cpuidex( regs, leaf, subleaf );
 #else
@@ -45,10 +51,17 @@ namespace obf_impl {
 			: "=a"( regs[ 0 ] ), "=b"( regs[ 1 ] ), "=c"( regs[ 2 ] ), "=d"( regs[ 3 ] )
 			: "a"( leaf ), "c"( subleaf ) );
 #endif
+#else
+		( void )leaf;
+		( void )subleaf;
+		for ( int& r : regs )
+			r = 0;
+#endif
 	}
 
 	inline auto read_tsc( ) -> uint64_t
 	{
+#if defined( _M_IX86 ) || defined( _M_X64 ) || defined( __i386__ ) || defined( __x86_64__ )
 #if defined( _MSC_VER )
 		return __rdtsc( );
 #else
@@ -56,6 +69,9 @@ namespace obf_impl {
 		unsigned int hi = 0;
 		__asm__ volatile( "rdtsc" : "=a"( lo ), "=d"( hi ) );
 		return ( static_cast<uint64_t>( hi ) << 32 ) | lo;
+#endif
+#else
+		return 1;
 #endif
 	}
 
@@ -69,7 +85,7 @@ namespace obf_impl {
 
 	inline constexpr auto opaque_flag_link( uint64_t value ) -> uint64_t
 	{
-		uint64_t x = ( value ^ 0x452821E638D01377ull ) * 0xA24BAED4963EE407ull;
+		uint64_t x = ( value ^ opaque_seed0 ) * 0xA24BAED4963EE407ull;
 		x ^= x >> 33;
 		x *= 0xF39CC0605CEDC834ull;
 		return x ^ ( x >> 29 );
@@ -78,8 +94,8 @@ namespace obf_impl {
 	OBF_NOINLINE inline auto opaque_flag_cells( unsigned slot ) -> volatile uint64_t&
 	{
 		static volatile uint64_t cells[ 2 ] = {
-			0x452821E638D01377ull,
-			opaque_flag_link( 0x452821E638D01377ull )
+			opaque_seed0,
+			opaque_flag_link( opaque_seed0 )
 		};
 		return cells[ slot & 1u ];
 	}
@@ -92,7 +108,7 @@ namespace obf_impl {
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
-				mixed ^= 0x452821E638D01377ull;
+				mixed ^= opaque_seed0;
 				mixed *= 0xA24BAED4963EE407ull;
 				state = 1u;
 				break;
@@ -127,7 +143,7 @@ namespace obf_impl {
 	{
 		uint64_t lo = value;
 		uint64_t hi = value >> 29;
-		lo ^= 0x243F6A8885A308D3ull;
+		lo ^= opaque_seed1;
 		hi += 0x9E3779B97F4A7C15ull;
 		hi ^= lo >> 17;
 		lo *= 0xE7037ED1A0B428DBull;
@@ -148,7 +164,7 @@ namespace obf_impl {
 		for ( ;;) {
 			switch ( state ) {
 			case 0:
-				lo ^= 0x243F6A8885A308D3ull;
+				lo ^= opaque_seed1;
 				hi += 0x9E3779B97F4A7C15ull;
 				state = opaque_flag( ) ? 1u : 8u;
 				break;
@@ -201,8 +217,8 @@ namespace obf_impl {
 	OBF_NOINLINE inline auto opaque_cell( unsigned slot ) -> volatile uint64_t&
 	{
 		static volatile uint64_t cells[ 2 ] = {
-			0x243F6A8885A308D3ull,
-			opaque_link( 0x243F6A8885A308D3ull )
+			opaque_seed1,
+			opaque_link( opaque_seed1 )
 		};
 		return cells[ slot & 1u ];
 	}
@@ -226,6 +242,7 @@ namespace obf_impl {
 
 	inline auto cpuid_ok( ) -> bool
 	{
+#if defined( _M_IX86 ) || defined( _M_X64 ) || defined( __i386__ ) || defined( __x86_64__ )
 		int regs[ 4 ]{};
 		cpu_id( regs, 0, 0 );
 		if ( regs[ 0 ] < 1 )
@@ -243,6 +260,7 @@ namespace obf_impl {
 			return false;
 		if ( ( regs[ 1 ] & 0x7F7F7F7F ) == 0 )
 			return false;
+#endif
 		return true;
 	}
 
@@ -675,15 +693,24 @@ namespace obf_impl {
 
 	template <class t>
 		requires( !std::is_array_v<t> && std::is_trivially_copyable_v<t> &&
-			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> && sizeof( t ) <= 8 )
+			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> )
 	inline constexpr auto encrypt_value( t value, uint64_t salt ) -> value_store< t >
 	{
-		uint8_t raw[ sizeof( t ) ]{};
-		const uint64_t bits = to_bits( value );
-		for ( size_t i = 0; i < sizeof( t ); ++i ) {
-			raw[ i ] = static_cast<uint8_t>( bits >> ( 8 * i ) );
+		if constexpr ( sizeof( t ) <= 8 && ( std::is_arithmetic_v<t> || std::is_enum_v<t> ) ) {
+			uint8_t raw[ sizeof( t ) ]{};
+			const uint64_t bits = to_bits( value );
+			for ( size_t i = 0; i < sizeof( t ); ++i ) {
+				raw[ i ] = static_cast<uint8_t>( bits >> ( 8 * i ) );
+			}
+			return value_store< t >{ encrypt_bytes( raw, salt ) };
+		} else {
+			const auto raw_arr = std::bit_cast<std::array<uint8_t, sizeof( t )>>( value );
+			uint8_t raw[ sizeof( t ) ]{};
+			for ( size_t i = 0; i < sizeof( t ); ++i ) {
+				raw[ i ] = raw_arr[ i ];
+			}
+			return value_store< t >{ encrypt_bytes( raw, salt ) };
 		}
-		return value_store< t >{ encrypt_bytes( raw, salt ) };
 	}
 
 	template <class char_t, size_t N>
@@ -694,7 +721,7 @@ namespace obf_impl {
 
 	template <class t>
 		requires( !std::is_array_v<t> && std::is_trivially_copyable_v<t> &&
-			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> && sizeof( t ) <= 8 )
+			!std::is_pointer_v<t> && !std::is_member_pointer_v<t> )
 	inline constexpr auto encrypt( t value, uint64_t salt ) -> value_store< t >
 	{
 		return encrypt_value( value, salt );
@@ -757,11 +784,14 @@ namespace obf_impl {
 
 		auto wipe( ) const -> void
 		{
+			while ( guard.test_and_set( std::memory_order_acquire ) )
+				;
 			volatile char_t* p = buf;
 			for ( size_t i = 0; i < N; ++i ) {
 				p[ i ] = char_t{ };
 			}
 			status = lock_state::wiped;
+			guard.clear( std::memory_order_release );
 		}
 
 		operator char_t*( )
@@ -779,16 +809,19 @@ namespace obf_impl {
 	private:
 		auto ensure_clear( ) const -> void
 		{
-			if ( status == lock_state::clear )
-				return;
-			uint8_t raw[ N * sizeof( char_t ) ]{};
-			decrypt_bytes( source->data, raw );
-			for ( size_t i = 0; i < N; ++i ) {
-				const char32_t code = decode_char( raw + i * sizeof( char_t ), sizeof( char_t ) );
-				buf[ i ] = static_cast<char_t>( code );
+			while ( guard.test_and_set( std::memory_order_acquire ) )
+				;
+			if ( status != lock_state::clear ) {
+				uint8_t raw[ N * sizeof( char_t ) ]{};
+				decrypt_bytes( source->data, raw );
+				for ( size_t i = 0; i < N; ++i ) {
+					const char32_t code = decode_char( raw + i * sizeof( char_t ), sizeof( char_t ) );
+					buf[ i ] = static_cast<char_t>( code );
+				}
+				wipe_raw( raw, sizeof( raw ) );
+				status = lock_state::clear;
 			}
-			wipe_raw( raw, sizeof( raw ) );
-			status = lock_state::clear;
+			guard.clear( std::memory_order_release );
 		}
 
 		auto decode_at( size_t index ) const -> char_t
@@ -806,6 +839,7 @@ namespace obf_impl {
 		mutable char_t buf[ N ];
 		const text_store< char_t, N >* source;
 		mutable lock_state status;
+		mutable std::atomic_flag guard = ATOMIC_FLAG_INIT;
 	};
 
 	template <class char_t, size_t N>
@@ -819,12 +853,21 @@ namespace obf_impl {
 	{
 		uint8_t raw[ sizeof( t ) ]{};
 		decrypt_bytes( encrypted.data, raw );
-		uint64_t bits = 0;
-		for ( size_t i = 0; i < sizeof( t ); ++i ) {
-			bits |= static_cast<uint64_t>( raw[ i ] ) << ( 8 * i );
+		if constexpr ( sizeof( t ) <= 8 && ( std::is_arithmetic_v<t> || std::is_enum_v<t> ) ) {
+			uint64_t bits = 0;
+			for ( size_t i = 0; i < sizeof( t ); ++i ) {
+				bits |= static_cast<uint64_t>( raw[ i ] ) << ( 8 * i );
+			}
+			wipe_raw( raw, sizeof( raw ) );
+			return from_bits< t >( bits );
+		} else {
+			std::array<uint8_t, sizeof( t )> arr{};
+			for ( size_t i = 0; i < sizeof( t ); ++i ) {
+				arr[ i ] = raw[ i ];
+			}
+			wipe_raw( raw, sizeof( raw ) );
+			return std::bit_cast<t>( arr );
 		}
-		wipe_raw( raw, sizeof( raw ) );
-		return from_bits< t >( bits );
 	}
 
 }
